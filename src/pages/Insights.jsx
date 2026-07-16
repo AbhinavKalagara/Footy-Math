@@ -1,6 +1,6 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { useApp } from '../context/AppContext'
-import { calculatePerformanceScore } from '../utils/scoreCalculator'
+import { calculatePerformanceScore, calculateTrainingConsistency, calculateNutritionQuality, calculateRecovery, getCurrentTrainingStreak, getScoreColorClass } from '../utils/scoreCalculator'
 import { generateInsights, askCoach } from '../utils/geminiApi'
 import {
   Sparkles, Send, AlertCircle, ChevronRight,
@@ -86,6 +86,11 @@ export default function Insights() {
   const performanceScore = calculatePerformanceScore(matches, trainings, nutrition, sleep)
   const hasData = matches.length || trainings.length || nutrition.length || sleep.length
 
+  const trainingConsistency = calculateTrainingConsistency(trainings)
+  const nutritionQuality = calculateNutritionQuality(nutrition)
+  const recovery = calculateRecovery(sleep)
+  const streak = getCurrentTrainingStreak(trainings)
+
   const apiKeyMissing = !import.meta.env.VITE_GEMINI_API_KEY ||
     import.meta.env.VITE_GEMINI_API_KEY === 'your_gemini_api_key_here'
 
@@ -101,6 +106,17 @@ export default function Insights() {
       setLoading(false)
     }
   }
+
+  // Auto-generate insights when data changes (debounced)
+  useEffect(() => {
+    if (apiKeyMissing) return
+    if (!hasData) { setInsightsData(null); return }
+    const t = setTimeout(() => {
+      if (!loading) handleGenerate()
+    }, 1400)
+    return () => clearTimeout(t)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [profile, matches.length, trainings.length, nutrition.length, sleep.length])
 
   const handleChat = async (e) => {
     e.preventDefault()
@@ -124,6 +140,70 @@ export default function Insights() {
       <div>
         <h2 className="text-xl font-black text-gray-900">AI Insights</h2>
         <p className="text-sm text-gray-500">Powered by AI — your personal performance coach</p>
+      </div>
+
+      {/* Quick performance bar */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5 flex items-center justify-between">
+          <div>
+            <p className="text-xs text-gray-400">Football Development Score</p>
+            <p className={`text-2xl font-black ${getScoreColorClass(performanceScore.total)}`}>{performanceScore.total}</p>
+            <p className="text-xs text-gray-500 mt-1">{performanceScore.breakdown.matchScore}M · {performanceScore.breakdown.trainingScore}T · {performanceScore.breakdown.nutritionScore}N · {performanceScore.breakdown.sleepScore}R</p>
+          </div>
+          <div className="text-right">
+            <p className="text-xs text-gray-400">Training streak</p>
+            <p className="font-bold text-lg">{streak}d</p>
+          </div>
+        </div>
+
+        <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5">
+          <p className="text-xs text-gray-400">Training Consistency</p>
+          <div className="flex items-center justify-between mt-2">
+            <p className="font-bold text-lg">{trainingConsistency.sessionsPerWeek}/wk</p>
+            <p className="text-sm text-gray-500">Consistency: {trainingConsistency.consistency}%</p>
+          </div>
+        </div>
+
+        <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5">
+          <p className="text-xs text-gray-400">Recovery & Nutrition</p>
+          <div className="mt-2 space-y-1">
+            <p className="text-sm">Sleep: <span className="font-bold">{recovery.avgHours}h</span> · Score: <span className="font-bold">{recovery.sleepScore}</span></p>
+            <p className="text-sm">Nutrition Score: <span className="font-bold">{nutritionQuality.nutritionScore}</span></p>
+          </div>
+        </div>
+      </div>
+
+      {/* Alerts */}
+      <div className="space-y-2">
+        {trainingConsistency.sessionsPerWeek < 1.5 && (
+          <div className="bg-red-50 border border-red-200 rounded-2xl p-4 flex items-start gap-3">
+            <AlertCircle className="w-5 h-5 text-red-600" />
+            <div>
+              <p className="text-sm font-bold text-red-800">Training frequency is low</p>
+              <p className="text-xs text-red-700">Try to increase weekly sessions to maintain progress.</p>
+            </div>
+          </div>
+        )}
+
+        {nutritionQuality.nutritionScore < 50 && (
+          <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 flex items-start gap-3">
+            <AlertCircle className="w-5 h-5 text-amber-600" />
+            <div>
+              <p className="text-sm font-bold text-amber-800">Nutrition needs attention</p>
+              <p className="text-xs text-amber-700">Your recent logs suggest energy or protein intake may be insufficient.</p>
+            </div>
+          </div>
+        )}
+
+        {recovery.sleepScore < 50 && (
+          <div className="bg-blue-50 border border-blue-200 rounded-2xl p-4 flex items-start gap-3">
+            <AlertCircle className="w-5 h-5 text-blue-600" />
+            <div>
+              <p className="text-sm font-bold text-blue-800">Recovery is poor</p>
+              <p className="text-xs text-blue-700">Improve sleep duration/quality to see better training gains.</p>
+            </div>
+          </div>
+        )}
       </div>
 
       {apiKeyMissing && (

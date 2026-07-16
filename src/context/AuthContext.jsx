@@ -4,10 +4,11 @@ import {
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
   signInWithPopup,
+  sendPasswordResetEmail,
   signOut as fbSignOut,
   updateProfile,
 } from 'firebase/auth'
-import { auth, googleProvider } from '../lib/firebase'
+import { auth, googleProvider, microsoftProvider, appleProvider } from '../lib/firebase'
 
 const AuthContext = createContext(null)
 
@@ -33,6 +34,9 @@ export function AuthProvider({ children }) {
   }
 
   const signInWithGoogle = () => signInWithPopup(auth, googleProvider)
+  const signInWithMicrosoft = () => signInWithPopup(auth, microsoftProvider)
+  const signInWithApple = () => signInWithPopup(auth, appleProvider)
+  const sendResetEmail = (email) => sendPasswordResetEmail(auth, email)
 
   const signOut = () => fbSignOut(auth)
 

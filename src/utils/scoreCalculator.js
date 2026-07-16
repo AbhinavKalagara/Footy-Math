@@ -89,3 +89,49 @@ export function getScoreStrokeColor(score) {
   if (score >= 50) return '#eab308'
   return '#ef4444'
 }
+
+// Additional helper metrics for the AI coach UI
+export function calculateTrainingConsistency(trainings) {
+  if (!trainings.length) return { sessionsPerWeek: 0, consistency: 0 }
+  const cutoff = new Date()
+  cutoff.setDate(cutoff.getDate() - 28) // 4 weeks
+  const recent = trainings.filter(t => new Date(t.date) >= cutoff)
+  if (!recent.length) return { sessionsPerWeek: 0, consistency: 0 }
+  const weeks = 4
+  const sessionsPerWeek = recent.length / weeks
+  const consistency = Math.min(100, (sessionsPerWeek / 5) * 100)
+  return { sessionsPerWeek: Math.round(sessionsPerWeek * 10) / 10, consistency: Math.round(consistency) }
+}
+
+export function calculateNutritionQuality(nutrition) {
+  // reuse calcNutritionScore logic for a quick quality metric
+  const score = calcNutritionScore(nutrition)
+  return { nutritionScore: score, label: getScoreLabel(score) }
+}
+
+export function calculateRecovery(sleep) {
+  const score = calcSleepScore(sleep)
+  // estimate average hours
+  if (!sleep.length) return { sleepScore: 0, avgHours: 0 }
+  const cutoff = new Date()
+  cutoff.setDate(cutoff.getDate() - 7)
+  const recent = sleep.filter(s => new Date(s.date) >= cutoff)
+  const avgHours = recent.length ? (recent.reduce((s, e) => s + (e.duration || 0), 0) / recent.length) : 0
+  return { sleepScore: score, avgHours: Math.round(avgHours * 10) / 10 }
+}
+
+export function getCurrentTrainingStreak(trainings) {
+  if (!trainings.length) return 0
+  // Build a set of dates (YYYY-MM-DD) when training occurred
+  const days = new Set(trainings.map(t => new Date(t.date).toISOString().slice(0, 10)))
+  let streak = 0
+  const today = new Date()
+  for (let i = 0; i < 30; i++) {
+    const d = new Date()
+    d.setDate(today.getDate() - i)
+    const key = d.toISOString().slice(0, 10)
+    if (days.has(key)) streak++
+    else break
+  }
+  return streak
+}

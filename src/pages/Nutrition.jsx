@@ -1,11 +1,12 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { useApp } from '../context/AppContext'
 import Modal from '../components/ui/Modal'
-import { UtensilsCrossed, Plus, Trash2, Droplets } from 'lucide-react'
+import { UtensilsCrossed, Plus, Trash2, Droplets, Loader2, Send, AlertCircle } from 'lucide-react'
 import {
   AreaChart, Area, BarChart, Bar, PieChart, Pie, Cell,
   XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend
 } from 'recharts'
+import { suggestFoodItems, getAlternativeFoodItems } from '../utils/geminiApi'
 
 function NutritionForm({ onSubmit, onClose, targetCalories }) {
   const [form, setForm] = useState({
@@ -105,6 +106,22 @@ const MACRO_COLORS = ['#16a34a', '#f59e0b', '#3b82f6']
 export default function Nutrition() {
   const { nutrition, addNutrition, deleteNutrition, profile } = useApp()
   const [showModal, setShowModal] = useState(false)
+  const [calorieInput, setCalorieInput] = useState(profile.targetCalories || '')
+  const [foodSuggestions, setFoodSuggestions] = useState('')
+  const [suggestionLoading, setSuggestionLoading] = useState(false)
+  const [suggestionError, setSuggestionError] = useState('')
+  const [chatMessages, setChatMessages] = useState([])
+  const [chatInput, setChatInput] = useState('')
+  const [chatLoading, setChatLoading] = useState(false)
+  const [showChat, setShowChat] = useState(false)
+  const [dislikedFoods, setDislikedFoods] = useState([])
+
+  const apiKeyMissing = !import.meta.env.VITE_GEMINI_API_KEY || import.meta.env.VITE_GEMINI_API_KEY === 'your_gemini_api_key_here'
+  const aiAvailable = !apiKeyMissing
+
+  useEffect(() => {
+    setCalorieInput(profile.targetCalories || '')
+  }, [profile.targetCalories])
 
   const recent7 = nutrition.slice(0, 7)
   const avgCal = recent7.length
@@ -132,6 +149,65 @@ export default function Nutrition() {
   const target = profile.targetCalories || 3000
   const calAdherence = avgCal > 0 ? Math.round(Math.max(0, 100 - Math.abs((avgCal - target) / target) * 100)) : 0
 
+  const getFallbackSuggestions = (calories) => {
+    const rounded = Math.round(calories / 100) * 100
+    return `Suggested meals for ${rounded} kcal:\n\n1. Grilled chicken, quinoa, and mixed greens (~520 kcal, 45g protein, 55g carbs, 14g fat) — lean recovery fuel for training and match prep.\n\n2. Turkey avocado sandwich on whole grain bread (~480 kcal, 35g protein, 50g carbs, 18g fat) — balanced energy with healthy fats.\n\n3. Greek yogurt bowl with berries, oats, and honey (~420 kcal, 28g protein, 58g carbs, 10g fat) — excellent pre-workout fuel.\n\n4. Salmon, sweet potato, and steamed broccoli (~610 kcal, 40g protein, 45g carbs, 24g fat) — supports muscle repair and endurance.\n\n5. Banana with almond butter and a protein shake (~390 kcal, 30g protein, 40g carbs, 14g fat) — quick recovery snack after a session.`
+  }
+
+  const handleGetSuggestions = async () => {
+    const target = Number(calorieInput)
+    if (!target || target < 100) {
+      setSuggestionError('Enter a valid calorie goal above 100.')
+      return
+    }
+
+    setSuggestionLoading(true)
+    setSuggestionError('')
+    setFoodSuggestions('')
+    setChatMessages([])
+    setDislikedFoods([])
+    setShowChat(false)
+
+    try {
+      if (aiAvailable) {
+        const result = await suggestFoodItems(target, profile)
+        setFoodSuggestions(result)
+        setShowChat(true)
+      } else {
+        setFoodSuggestions(getFallbackSuggestions(target))
+        setShowChat(false)
+      }
+    } catch (error) {
+      setSuggestionError(error?.message || 'Unable to generate suggestions. Please try again.')
+    } finally {
+      setSuggestionLoading(false)
+    }
+  }
+
+  const handleAlternativeRequest = async (e) => {
+    e.preventDefault()
+    if (!chatInput.trim() || chatLoading) return
+    
+    const userMessage = chatInput.trim()
+    setChatMessages(p => [...p, { role: 'user', text: userMessage }])
+    setChatInput('')
+    setChatLoading(true)
+
+    try {
+      const target = Number(calorieInput)
+      const alternatives = await getAlternativeFoodItems(target, dislikedFoods, userMessage, profile)
+      setChatMessages(p => [...p, { role: 'ai', text: alternatives }])
+      
+      // Track mentioned foods as disliked for future requests
+      const mentionedFoods = userMessage.toLowerCase().match(/\b(chicken|beef|fish|pasta|rice|bread|etc)\b/g) || []
+      setDislikedFoods(p => [...new Set([...p, ...mentionedFoods])])
+    } catch (error) {
+      setChatMessages(p => [...p, { role: 'ai', text: 'Sorry, I could not generate alternatives. Please try again.' }])
+    } finally {
+      setChatLoading(false)
+    }
+  }
+
   return (
     <div className="p-6 space-y-6">
       <div className="flex items-center justify-between">
@@ -158,6 +234,97 @@ export default function Nutrition() {
             <p className="text-xs text-gray-400">{sub}</p>
           </div>
         ))}
+      </div>
+
+      <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5">
+        <div className="grid gap-4 lg:grid-cols-[1.5fr_auto] items-end">
+          <div>
+            <label className="block text-xs font-semibold text-gray-600 mb-1.5">Calorie target for suggestions</label>
+            <input type="number" min="100" max="8000" value={calorieInput}
+              onChange={e => setCalorieInput(e.target.value)}
+              placeholder="e.g. 2800"
+              className="w-full border border-gray-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-green-500" />
+          </div>
+          <button type="button" onClick={handleGetSuggestions}
+            className="w-full lg:w-auto px-4 py-3 bg-green-700 text-white font-bold rounded-xl hover:bg-green-600 transition-colors flex items-center justify-center gap-2 disabled:opacity-60 disabled:cursor-not-allowed"
+            disabled={suggestionLoading}>
+            {suggestionLoading ? <><Loader2 className="w-4 h-4 animate-spin" /> Generating...</> : 'Get Food Suggestions'}
+          </button>
+        </div>
+        <p className="text-xs text-gray-500 mt-3">Use AI to receive meal ideas tailored to your desired calorie intake and football performance goals.</p>
+        {suggestionError && (
+          <p className="text-sm text-red-600 mt-3">{suggestionError}</p>
+        )}
+        {foodSuggestions && (
+          <div className="mt-4 space-y-4">
+            <div className="rounded-2xl bg-gradient-to-br from-emerald-50 to-teal-50 p-4 border border-emerald-200">
+              <p className="text-xs font-semibold text-emerald-700 mb-3">AI FOOD SUGGESTIONS</p>
+              <div className="text-sm text-emerald-900 whitespace-pre-wrap leading-relaxed">
+                {foodSuggestions}
+              </div>
+            </div>
+
+            {showChat && aiAvailable && (
+              <div className="rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden">
+                <div className="px-4 py-3 border-b border-slate-200 bg-slate-50">
+                  <p className="text-xs font-semibold text-slate-700 uppercase tracking-wide">Ask for alternatives</p>
+                  <p className="text-xs text-slate-500 mt-1">Don't like something? Tell me and I'll suggest replacements at the same calories.</p>
+                </div>
+
+                <div className="p-4 space-y-3 max-h-64 overflow-y-auto bg-slate-50">
+                  {chatMessages.map((msg, idx) => (
+                    <div
+                      key={idx}
+                      className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
+                    >
+                      <div
+                        className={`rounded-2xl px-4 py-2.5 max-w-xs text-sm ${
+                          msg.role === 'user'
+                            ? 'bg-emerald-600 text-white'
+                            : 'bg-white border border-slate-200 text-slate-700'
+                        }`}
+                      >
+                        <p className="whitespace-pre-wrap">{msg.text}</p>
+                      </div>
+                    </div>
+                  ))}
+                  {chatLoading && (
+                    <div className="flex justify-start">
+                      <div className="rounded-2xl px-4 py-2.5 bg-white border border-slate-200">
+                        <Loader2 className="w-4 h-4 animate-spin text-slate-500" />
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                <form onSubmit={handleAlternativeRequest} className="border-t border-slate-200 p-3 bg-white">
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={chatInput}
+                      onChange={(e) => setChatInput(e.target.value)}
+                      placeholder="e.g., 'I don't like chicken' or 'I want vegetarian options'"
+                      disabled={chatLoading}
+                      className="flex-1 rounded-2xl border border-slate-200 px-4 py-2.5 text-sm outline-none focus:border-emerald-400 focus:ring-2 focus:ring-emerald-100 disabled:opacity-60"
+                    />
+                    <button
+                      type="submit"
+                      disabled={chatLoading || !chatInput.trim()}
+                      className="rounded-2xl bg-emerald-700 p-2.5 text-white hover:bg-emerald-600 disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
+                    >
+                      <Send className="w-4 h-4" />
+                    </button>
+                  </div>
+                </form>
+              </div>
+            )}
+          </div>
+        )}
+        {!aiAvailable && (
+          <div className="mt-3 rounded-2xl border border-amber-100 bg-amber-50 p-3 text-xs text-amber-700">
+            AI is not configured. Suggestions are generated from a general nutrition fallback instead.
+          </div>
+        )}
       </div>
 
       {nutrition.length >= 2 && (
